@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: Offline LLM stack - front/back contract
+  version: 0.1.0
+  description: |
+    Contract between any front end and the back end. The front end knows nothing
+    about the model, the inference engine, the tools or the database.
+
+    Rules:
+    - Fully local: no authentication, no external service. The back end listens on localhost only.
+    - Requests and answers use the standard chat completions shape (the one Ollama, llama.cpp
+      and vLLM serve); anything extra lives in fields prefixed "x_".
+    - The tool loop runs on the back end. The front end only sends the conversation
+      and renders the answer (Markdown, images, file links).
+    - Only the roles "user" and "assistant" are taken from the client; "system" and
+      "tool" messages sent by a client are ignored.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string}
+  /v1/models:
+    get:
+      summary: Model in use
+      responses:
+        "200":
+          description: Configured model
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/chat/completions:
+    post:
+      summary: Chat with tool use handled on the back end
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: |
+            stream=false: a ChatCompletion JSON document.
+            stream=true: text/event-stream of chat.completion.chunk objects ending with "data: [DONE]".
+            Chunks may carry "x_event" (tool progress) and the last chunk carries "x_sources".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatCompletion"
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Missing or wrong API key
+        "502":
+          description: Model server unreachable or invalid answer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /files/{file_id}:
+    get:
+      summary: Download a generated file (xlsx, docx, png)
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: File content
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "404":
+          description: Unknown file
+  /assets/{asset_id}:
+    get:
+      summary: Read-only status sheet of an asset, usable without the chat
+      parameters:
+        - name: asset_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Asset status
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          description: Unknown asset
+components:
+  schemas:
+    Message:
+      type: object
+      required: [role]
+      properties:
+        role: {type: string, enum: [user, assistant, system, tool]}
+        content: {type: [string, "null"]}
+    ChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        model: {type: [string, "null"]}
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: {$ref: "#/components/schemas/Message"}
+        stream: {type: boolean, default: false}
+    Source:
+      type: object
+      description: One tool call made to build the answer (extension).
+      properties:
+        tool: {type: string}
+        arguments: {type: object}
+    ChatCompletion:
+      type: object
+      properties:
+        id: {type: string}
+        object: {type: string}
+        created: {type: integer}
+        model: {type: string}
+        choices: {type: array, items: {type: object}}
+        x_sources:
+          type: array
+          items: {$ref: "#/components/schemas/Source"}
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: {type: string}
+            type: {type: string}

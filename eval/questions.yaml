@@ -1,0 +1,20 @@
+# Evaluation questions: the model must call the expected tool with arguments containing the expected values.
+# Replace/extend with real questions in a private copy; this file only holds generic examples.
+- question: "Quel est le statut du moyen A-001 ?"
+  expect_tool: get_asset_status
+  expect_args: {asset_id: "A-001"}
+- question: "Quelles actions sont en retard sur A-002 ?"
+  expect_tool: list_open_actions
+  expect_args: {asset_id: "A-002"}
+- question: "Historique des incidents de A-003 depuis 2024"
+  expect_tool: get_incident_history
+  expect_args: {asset_id: "A-003", since_year: 2024}
+- question: "Exporte l'historique de A-004 en Excel"
+  expect_tool: export_history_xlsx
+  expect_args: {asset_id: "A-004"}
+- question: "Génère la fiche santé de A-005"
+  expect_tool: export_health_sheet_docx
+  expect_args: {asset_id: "A-005"}
+- question: "Trace les heures d'arrêt de A-006"
+  expect_tool: plot_downtime_png
+  expect_args: {asset_id: "A-006"}

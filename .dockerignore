@@ -1,0 +1,9 @@
+.git
+.venv
+.env
+data
+models
+dist/images
+dist/repo.tar.gz
+__pycache__
+.pytest_cache

@@ -1,0 +1,14 @@
+# Approved software list (one package name per line, case-insensitive).
+# EXAMPLE ONLY: replace with the real approved list. `make check-whitelist` fails when a direct
+# dependency (requirements*.in) is not listed here; transitive packages are reported, and
+# rejected too with `--strict`.
+fastapi
+uvicorn
+httpx
+sqlalchemy
+psycopg
+openpyxl
+python-docx
+matplotlib
+pyyaml
+pytest

@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+sqlalchemy
+psycopg[binary]
+openpyxl
+python-docx
+matplotlib
+pyyaml

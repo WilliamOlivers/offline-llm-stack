@@ -1,0 +1,104 @@
+# Profiles: "mock" = fake model (no GPU), "gpu" = vLLM, "ollama" = Ollama in a container.
+# Pick with COMPOSE_PROFILES in .env. For a model server already running on the host (Ollama app,
+# llama.cpp, LM Studio), use no model profile and point LLM_BASE_URL at http://host.docker.internal:PORT.
+# Networks: "internal" has no outbound access (database and model server live there);
+# only the back end also joins "edge" and publishes a port, bound to localhost.
+services:
+  db:
+    image: postgres:${POSTGRES_TAG:-16}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    restart: unless-stopped
+
+  back:
+    build:
+      context: .
+      dockerfile: back/Dockerfile
+      args:
+        OFFLINE: ${OFFLINE:-0}
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://mock-llm:8001}
+      LLM_MODEL: ${LLM_MODEL:-local-model}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-120}
+      LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      FRONT_DIR: /app/front
+      FILES_DIR: /data/files
+      AUDIT_LOG: /data/audit.jsonl
+    volumes:
+      - appdata:/data
+      - ./data:/app/data:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: [db]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # reach a model server on the host (Linux; built in on Docker Desktop)
+    networks: [internal, edge]
+    restart: unless-stopped
+
+  mock-llm:
+    profiles: [mock]
+    build:
+      context: .
+      dockerfile: back/Dockerfile
+      args:
+        OFFLINE: ${OFFLINE:-0}
+    command: ["uvicorn", "mock_llm.server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
+    networks: [internal]
+
+  # VLLM_TAG, MODEL_DIR and TOOL_PARSER must be set in .env before using profile "gpu" ("unset" is a placeholder).
+  vllm:
+    profiles: [gpu]
+    image: vllm/vllm-openai:${VLLM_TAG:-unset}
+    command:
+      - --model=/models/${MODEL_DIR:-unset}
+      - --served-model-name=${LLM_MODEL:-local-model}
+      - --kv-cache-dtype=fp8
+      - --max-model-len=${MAX_MODEL_LEN:-32768}
+      - --gpu-memory-utilization=${GPU_MEM_UTIL:-0.92}
+      - --enable-auto-tool-choice
+      - --tool-call-parser=${TOOL_PARSER:-unset}
+      - --port=8001
+    volumes:
+      - ./models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    networks: [internal]
+    restart: unless-stopped
+
+  # Models are pulled on a connected machine (ollama pull ...) and copied into ./models/ollama
+  # (the content of ~/.ollama). No GPU block: on Linux + NVIDIA add the same "deploy" section as vllm.
+  # On macOS run Ollama natively instead (Docker has no access to the Apple GPU).
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:${OLLAMA_TAG:-unset}
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-16384}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    volumes:
+      - ./models/ollama:/root/.ollama
+    networks: [internal]
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata: {}
+  appdata: {}
