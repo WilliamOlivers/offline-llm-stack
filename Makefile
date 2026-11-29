@@ -1,11 +1,18 @@
 PY = .venv/bin/python
 PIP = .venv/bin/pip
 
-.PHONY: setup lock synth load run-mock run run-ollama test eval check-whitelist bundle install-offline load-docker
+.PHONY: setup lock synth migrate load run-mock run run-ollama test eval check-whitelist bundle install-offline load-docker
 
+# Rebuilds .venv from scratch (--clear), so a broken or stale venv is repaired too.
+# Interpreter: make setup PYTHON=/path/to/python3.12 (3.12+, like the Docker image; run it outside any active venv).
+PYTHON ?= python3
 setup:
-	python3 -m venv .venv
-	$(PIP) install -r requirements-dev.lock
+	@$(PYTHON) -c 'import os, sys; v = sys.version_info; \
+	assert v >= (3, 12), f"Python 3.12+ required, {sys.executable} is {v.major}.{v.minor}: use make setup PYTHON=..."; \
+	assert not sys.prefix.startswith(os.path.abspath(".venv")), "deactivate the project venv first (run: deactivate)"'
+	$(PYTHON) -m venv --clear .venv
+	$(PY) -m pip install --quiet --upgrade pip
+	$(PY) -m pip install -r requirements-dev.lock
 
 # Needs uv (pip install uv). Targets Python 3.12 / Linux, like the Docker image.
 lock:
@@ -14,6 +21,9 @@ lock:
 
 synth:
 	$(PY) -m synth.generate --out data/synth
+
+migrate:
+	$(PY) -m back.migrate --db sqlite:///data/app.db
 
 load: synth
 	$(PY) -m ingestion.load --data data/synth --db sqlite:///data/app.db
@@ -27,9 +37,12 @@ run:
 	$(PY) -m uvicorn back.main:create_app --factory --port 8080
 
 # Back end against a local Ollama (ollama serve; ollama pull $(OLLAMA_MODEL)). Override: make run-ollama OLLAMA_MODEL=llama3.1:8b
+# PRESET=fast|baseline loads presets/<name>.env first (model, temperature, extra body, tool rounds...).
 OLLAMA_MODEL ?= qwen3:8b
+PRESET ?=
 run-ollama:
-	DATABASE_URL=sqlite:///data/app.db LLM_BASE_URL=http://127.0.0.1:11434 LLM_MODEL=$(OLLAMA_MODEL) LLM_TIMEOUT=300 FRONT_DIR=front \
+	$(if $(PRESET),set -a; . presets/$(PRESET).env; set +a;) \
+	DATABASE_URL=sqlite:///data/app.db LLM_BASE_URL=http://127.0.0.1:11434 LLM_MODEL="$${LLM_MODEL:-$(OLLAMA_MODEL)}" LLM_TIMEOUT="$${LLM_TIMEOUT:-300}" FRONT_DIR=front \
 	$(PY) -m uvicorn back.main:create_app --factory --port 8080
 
 test:

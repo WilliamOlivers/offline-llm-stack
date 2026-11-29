@@ -93,8 +93,9 @@ def test_requires_user_message(client):
 
 def test_contract_matches_implementation(client):
     contract = yaml.safe_load((Path(__file__).parent.parent / "contract" / "openapi.yaml").read_text())
-    expected = {(p, m) for p, item in contract["paths"].items() for m in item}
-    actual = {(p, m) for p, item in client.app.openapi()["paths"].items() for m in item}
+    methods = {"get", "post", "put", "patch", "delete"}  # ignore path-level keys such as "parameters"
+    expected = {(p, m) for p, item in contract["paths"].items() for m in item if m in methods}
+    actual = {(p, m) for p, item in client.app.openapi()["paths"].items() for m in item if m in methods}
     assert expected == actual
 
 
@@ -104,3 +105,30 @@ def test_front_files_are_revalidated(make_client, monkeypatch):
         response = c.get("/style.css")
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-cache"
+
+
+def test_presets_listed_and_selectable(make_client, tmp_path, monkeypatch):
+    (tmp_path / "presets").mkdir()
+    (tmp_path / "presets" / "quick.env").write_text(
+        'PRESET_LABEL="Rapide"  # label\nLLM_MODEL=other-model\nLLM_EXTRA_BODY=\'{"max_tokens": 50}\'\nMAX_TOOL_ROUNDS=2\n'
+    )
+    (tmp_path / "presets" / "broken.env").write_text("LLM_EXTRA_BODY={not json\n")
+    monkeypatch.setenv("PRESETS_DIR", str(tmp_path / "presets"))
+    with make_client() as c:
+        data = c.get("/v1/presets").json()
+        assert [p["id"] for p in data["data"]] == ["default", "quick"]  # broken preset skipped
+        assert data["data"][1]["label"] == "Rapide" and data["data"][1]["model"] == "other-model"
+        ok = c.post("/v1/chat/completions", json={"x_preset": "quick", "messages": [{"role": "user", "content": "Statut de A-001 ?"}]})
+        assert ok.status_code == 200 and ok.json()["model"] == "other-model"
+        default = c.post("/v1/chat/completions", json={"x_preset": "default", "messages": [{"role": "user", "content": "Statut de A-001 ?"}]})
+        assert default.status_code == 200 and default.json()["model"] != "other-model"
+        bad = c.post("/v1/chat/completions", json={"x_preset": "nope", "messages": [{"role": "user", "content": "x"}]})
+        assert bad.status_code == 400
+
+
+def test_preset_files_in_repo_parse():
+    from back import presets
+
+    found = presets.load(Path(__file__).parent.parent / "presets")
+    assert {"fast", "baseline"} <= set(found)
+    assert found["fast"].extra_body == {"reasoning_effort": "none", "max_tokens": 400} and found["fast"].max_tool_rounds == 3

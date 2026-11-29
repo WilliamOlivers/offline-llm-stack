@@ -27,6 +27,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-local-model}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-120}
       LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.2}
+      MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-5}
       FRONT_DIR: /app/front
       FILES_DIR: /data/files
       AUDIT_LOG: /data/audit.jsonl

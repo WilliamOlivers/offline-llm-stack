@@ -69,6 +69,86 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/presets:
+    get:
+      summary: Model presets selectable per request (extension)
+      description: |
+        Lists the presets defined by the back end (files in presets/). The id "default" is the server's own
+        configuration. A preset id is passed back as "x_preset" in a chat request; an unknown id gives 400.
+      responses:
+        "200":
+          description: Available presets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  default: {type: string}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        label: {type: string}
+                        description: {type: string}
+                        model: {type: string}
+  /v1/datasets:
+    get:
+      summary: Datasets and whether the model can see them (extension)
+      description: |
+        Every business row belongs to one dataset. The tools only read rows of enabled datasets.
+      responses:
+        "200":
+          description: All datasets, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/Dataset"}
+  /v1/datasets/{dataset_id}:
+    parameters:
+      - name: dataset_id
+        in: path
+        required: true
+        schema: {type: integer}
+    patch:
+      summary: Show or hide a dataset from the model
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        "200":
+          description: Updated dataset
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dataset"}
+        "404":
+          description: Unknown dataset
+    delete:
+      summary: Delete a dataset and all its rows (cannot be undone)
+      responses:
+        "200":
+          description: Rows removed per table
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  deleted: {type: boolean}
+                  rows: {type: object, additionalProperties: {type: integer}}
+        "404":
+          description: Unknown dataset
   /files/{file_id}:
     get:
       summary: Download a generated file (xlsx, docx, png)
@@ -121,6 +201,7 @@ components:
           maxItems: 50
           items: {$ref: "#/components/schemas/Message"}
         stream: {type: boolean, default: false}
+        x_preset: {type: [string, "null"], description: "Preset id from GET /v1/presets (extension)"}
     Source:
       type: object
       description: One tool call made to build the answer (extension).
@@ -138,6 +219,19 @@ components:
         x_sources:
           type: array
           items: {$ref: "#/components/schemas/Source"}
+    Dataset:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        source: {type: [string, "null"]}
+        enabled: {type: boolean}
+        created_at: {type: string}
+        updated_at: {type: string}
+        counts:
+          type: object
+          description: Rows per table (assets, failure_modes, incidents)
+          additionalProperties: {type: integer}
     Error:
       type: object
       properties:

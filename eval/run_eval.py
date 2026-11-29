@@ -33,7 +33,11 @@ def run(base_url: str, questions_file: Path, timeout: float = 300.0) -> int:
                         ok = True
             failures += 0 if ok else 1
             print(f"{'PASS' if ok else 'FAIL'}  {elapsed:6.2f}s  {q['question']}")
-    print(f"\n{len(questions) - failures}/{len(questions)} passed, median latency {statistics.median(latencies):.2f}s")
+    p95 = sorted(latencies)[min(len(latencies) - 1, int(0.95 * len(latencies)))]
+    print(
+        f"\n{len(questions) - failures}/{len(questions)} passed, "
+        f"median {statistics.median(latencies):.2f}s, p95 {p95:.2f}s, max {max(latencies):.2f}s"
+    )
     return 1 if failures else 0
 
 

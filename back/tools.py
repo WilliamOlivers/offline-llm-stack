@@ -1,6 +1,7 @@
 """Tools the model can call. Read-only on the data; exports only write to the file store.
 
 Design rule: figures, dates and statuses come from these functions (SQL), never from the model.
+The tools read the visible_* views only, i.e. rows of enabled datasets (see back/datasets.py).
 Adding a tool = adding one decorated function here.
 """
 from __future__ import annotations
@@ -73,7 +74,7 @@ def execute(ctx: ToolContext, name: str, args: Any) -> dict[str, Any]:
 def _asset(ctx: ToolContext, asset_id: Any) -> dict | None:
     if not isinstance(asset_id, str) or not ASSET_ID.match(asset_id):
         return None
-    rows = query(ctx.engine, "SELECT * FROM assets WHERE id = :id", id=asset_id)
+    rows = query(ctx.engine, "SELECT id, name, site, criticality, status FROM visible_assets WHERE id = :id", id=asset_id)
     return rows[0] if rows else None
 
 
@@ -93,21 +94,21 @@ def get_asset_status(ctx: ToolContext, asset_id: str) -> dict[str, Any]:
     since = (ctx.now() - timedelta(days=365)).isoformat()
     actions = query(
         ctx.engine,
-        "SELECT action, action_status, action_due, action_owner FROM failure_modes "
+        "SELECT action, action_status, action_due, action_owner FROM visible_failure_modes "
         "WHERE asset_id = :id AND action IS NOT NULL AND action_status <> 'Done'",
         id=asset_id,
     )
     overdue = [a for a in actions if a["action_due"] and a["action_due"] < today]
     incidents = query(
         ctx.engine,
-        "SELECT date, category, description, downtime_h FROM incidents "
+        "SELECT date, category, description, downtime_h FROM visible_incidents "
         "WHERE asset_id = :id AND date >= :since ORDER BY date DESC",
         id=asset_id,
         since=since,
     )
     last = query(
         ctx.engine,
-        "SELECT date, category, description, downtime_h FROM incidents WHERE asset_id = :id ORDER BY date DESC LIMIT 1",
+        "SELECT date, category, description, downtime_h FROM visible_incidents WHERE asset_id = :id ORDER BY date DESC LIMIT 1",
         id=asset_id,
     )
     return {
@@ -133,7 +134,7 @@ def get_asset_status(ctx: ToolContext, asset_id: str) -> dict[str, Any]:
 )
 def list_open_actions(ctx: ToolContext, asset_id: str | None = None, overdue_only: bool = False) -> dict[str, Any]:
     sql = (
-        "SELECT asset_id, mode, action, action_status, action_due, action_owner FROM failure_modes "
+        "SELECT asset_id, mode, action, action_status, action_due, action_owner FROM visible_failure_modes "
         "WHERE action IS NOT NULL AND action_status <> 'Done'"
     )
     params: dict[str, Any] = {}
@@ -169,7 +170,7 @@ def get_incident_history(ctx: ToolContext, asset_id: str, since_year: int | None
     since = f"{int(since_year):04d}-01-01" if since_year else "0000-01-01"
     rows = query(
         ctx.engine,
-        "SELECT date, category, description, downtime_h FROM incidents "
+        "SELECT date, category, description, downtime_h FROM visible_incidents "
         "WHERE asset_id = :id AND date >= :since ORDER BY date DESC",
         id=asset_id,
         since=since,
@@ -186,7 +187,7 @@ def get_incident_history(ctx: ToolContext, asset_id: str, since_year: int | None
 def _all_incidents(ctx: ToolContext, asset_id: str) -> list[dict[str, Any]]:
     return query(
         ctx.engine,
-        "SELECT date, category, description, downtime_h FROM incidents WHERE asset_id = :id ORDER BY date",
+        "SELECT date, category, description, downtime_h FROM visible_incidents WHERE asset_id = :id ORDER BY date",
         id=asset_id,
     )
 
@@ -218,7 +219,7 @@ def export_health_sheet_docx(ctx: ToolContext, asset_id: str) -> dict[str, Any]:
     modes = query(
         ctx.engine,
         "SELECT mode, severity, occurrence, detection, rpn, action, action_status, action_due, action_owner "
-        "FROM failure_modes WHERE asset_id = :id ORDER BY rpn DESC",
+        "FROM visible_failure_modes WHERE asset_id = :id ORDER BY rpn DESC",
         id=asset_id,
     )
     incidents = _all_incidents(ctx, asset_id)

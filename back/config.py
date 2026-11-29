@@ -18,5 +18,6 @@ class Settings:
         self.llm_extra_body = json.loads(os.getenv("LLM_EXTRA_BODY", "") or "{}")
         self.max_tool_rounds = int(os.getenv("MAX_TOOL_ROUNDS", "5"))
         self.front_dir = os.getenv("FRONT_DIR", "")
+        self.presets_dir = Path(os.getenv("PRESETS_DIR", str(Path(__file__).parent.parent / "presets")))
         default_prompt = Path(__file__).parent / "prompts" / "system_fr.txt"
         self.system_prompt_file = Path(os.getenv("SYSTEM_PROMPT_FILE", str(default_prompt)))

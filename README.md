@@ -71,6 +71,17 @@ qwen3:4b on a laptop takes about 30 s to 2.5 min per question.
 
 The database and the model server sit on a network with no outbound access. The back end is published on `127.0.0.1` only.
 
+## Data and datasets
+
+Every row in the database belongs to a **dataset**. The model's tools only read rows of datasets that are
+switched on (the `visible_*` views), so you choose what the model sees on the **Données** page
+(`/data.html`, database icon in the sidebar): show or hide a dataset instantly, or delete it with its rows.
+
+- `make load` (re)loads the synthetic files into the dataset "Données initiales" (`--dataset NAME` for another one).
+  An asset id belongs to one dataset only: loading the same ids into a second dataset is refused.
+- The schema is managed by numbered migrations in `back/migrations/`, applied automatically at start-up
+  (or `make migrate`). Never edit an applied file: add the next number.
+
 ## Offline delivery
 
 `make bundle` (connected machine; `BUNDLE_PROFILES=mock,ollama` to ship Ollama instead of vLLM) builds `dist/`: Python wheels,
@@ -83,7 +94,7 @@ Docker images, source, `SHA256SUMS`. Bring the model files separately, with thei
 | Folder | Role |
 |---|---|
 | `contract/` | Front/back contract (`openapi.yaml`, checked against the code by a test) |
-| `back/` | API, tool loop, local model client, tools, audit log |
+| `back/` | API, tool loop, local model client, tools, datasets, migrations, audit log |
 | `front/` | Static chat page, no external library |
 | `mock_llm/` | Deterministic fake model server for development and tests |
 | `ingestion/`, `synth/` | Parsers, database loading, synthetic data generator |

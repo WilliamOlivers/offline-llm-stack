@@ -7,6 +7,7 @@
   var STORE_KEY = "chat.conversations.v1";
   var THEME_KEY = "chat.theme";
   var SIDE_KEY = "chat.sidebar";
+  var PRESET_KEY = "chat.preset";
   var API = window.API_BASE || "";
 
   var TOOL_LABELS = {
@@ -401,7 +402,7 @@
     }
     var info = document.createElement("span");
     info.className = "meta-text";
-    info.textContent = [m.duration ? "Répondu en " + fmtDuration(m.duration) : "", m.model || ""].filter(Boolean).join(" · ");
+    info.textContent = [m.duration ? "Répondu en " + fmtDuration(m.duration) : "", m.preset || "", m.model || ""].filter(Boolean).join(" · ");
     info.title = fmtTime(m.ts);
     meta.appendChild(info);
     col.appendChild(meta);
@@ -560,7 +561,7 @@
   }
 
   async function runCompletion(c) {
-    var m = { id: uid(), role: "assistant", content: "", pending: true, steps: [], ts: Date.now() };
+    var m = { id: uid(), role: "assistant", content: "", pending: true, steps: [], ts: Date.now(), preset: preset.label };
     var history = apiMessages(c);
     c.messages.push(m);
     c.updated = Date.now();
@@ -579,7 +580,7 @@
       var res = await fetch(API + "/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history, stream: true }),
+        body: JSON.stringify({ messages: history, stream: true, x_preset: preset.id }),
         signal: controller.signal
       });
       if (!res.ok) {
@@ -639,6 +640,7 @@
     stopBtn.hidden = !mine;
     sendBtn.hidden = mine;
     sendBtn.disabled = !!streaming || !input.value.trim();
+    presetSel.disabled = !!streaming;
     sendBtn.title = streaming && !mine ? "Une réponse est en cours dans une autre conversation" : "Envoyer (Entrée)";
   }
 
@@ -718,6 +720,47 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
 
+  // ---------- Model preset ----------
+  // Offered by GET /v1/presets; the choice is remembered in this browser. Without the endpoint the selector stays hidden.
+  var preset = { id: "default", label: "" };
+  var presetSel = $("preset");
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+
+  async function loadPresets() {
+    try {
+      var r = await fetch(API + "/v1/presets");
+      if (!r.ok) throw new Error(String(r.status));
+      var j = await r.json();
+      var list = j.data || [];
+      if (list.length < 2) { $("preset-wrap").hidden = true; return; }  // nothing to choose from
+      var saved = lsGet(PRESET_KEY);
+      var chosen = list.find(function (p) { return p.id === saved; }) || list.find(function (p) { return p.id === j.default; }) || list[0];
+      presetSel.innerHTML = "";
+      list.forEach(function (p) {
+        var o = document.createElement("option");
+        o.value = p.id;
+        o.textContent = p.label;
+        o.title = (p.description ? p.description + " · " : "") + p.model;
+        o.dataset.label = p.label;
+        o.dataset.desc = o.title;
+        presetSel.appendChild(o);
+      });
+      presetSel.value = chosen.id;
+      preset = { id: chosen.id, label: chosen.id === j.default ? "" : chosen.label };
+      presetSel.title = chosen.description || "Préréglage du modèle";
+      $("preset-wrap").hidden = false;
+      presetSel.disabled = !!streaming;
+    } catch (e) { $("preset-wrap").hidden = true; }
+  }
+  presetSel.addEventListener("change", function () {
+    var o = presetSel.options[presetSel.selectedIndex];
+    preset = { id: o.value, label: o.value === "default" ? "" : o.dataset.label };
+    presetSel.title = o.dataset.desc;
+    lsSet(PRESET_KEY, o.value);
+    showToast("Mode : " + o.dataset.label);
+  });
+
   // ---------- Server status ----------
   async function checkServer() {
     var dot = $("status-dot"), name = $("model-name"), box = $("server");
@@ -770,6 +813,7 @@
   scrollToBottom();
   autoGrow();
   focusInput();
+  loadPresets();
   checkServer();
   setInterval(checkServer, 20000);
 })();

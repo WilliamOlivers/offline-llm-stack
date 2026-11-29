@@ -36,6 +36,9 @@
           <span class="dot" id="status-dot"></span>
           <span id="model-name">Connexion…</span>
         </div>
+        <a class="icon-btn" href="data.html" title="Données : choisir ce que le modèle peut lire" aria-label="Données">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+        </a>
         <button id="theme" class="icon-btn" type="button" title="Thème" aria-label="Changer de thème"></button>
       </div>
     </aside>
@@ -48,6 +51,10 @@
         </button>
         <h1 id="conv-title">Nouvelle conversation</h1>
         <span class="spacer"></span>
+        <label class="preset" id="preset-wrap" hidden>
+          <span class="preset-label">Mode</span>
+          <select id="preset" title="Préréglage du modèle" aria-label="Préréglage du modèle"></select>
+        </label>
         <button id="export" class="icon-btn" type="button" title="Exporter en Markdown" aria-label="Exporter la conversation">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
         </button>

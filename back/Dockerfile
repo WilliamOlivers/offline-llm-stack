@@ -18,6 +18,7 @@ COPY mock_llm /app/mock_llm
 COPY eval /app/eval
 COPY contract /app/contract
 COPY front /app/front
+COPY presets /app/presets
 
 RUN useradd --system --no-create-home app && mkdir -p /data && chown app /data
 USER app
