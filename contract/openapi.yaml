@@ -149,6 +149,179 @@ paths:
                   rows: {type: object, additionalProperties: {type: integer}}
         "404":
           description: Unknown dataset
+  /v1/node-types:
+    get:
+      summary: Pipeline node types, with a JSON schema of each node's settings (extension)
+      responses:
+        "200":
+          description: Node types
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type: {type: string}
+                        label: {type: string}
+                        description: {type: string}
+                        accepts: {type: array, items: {type: string}, description: "Input kinds; empty = source node"}
+                        produces: {type: array, items: {type: string}}
+                        config_schema: {type: object}
+  /v1/uploads:
+    post:
+      summary: Upload a source file (raw body; stored once by SHA-256 of its content)
+      parameters:
+        - name: filename
+          in: query
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: Stored file ("existing" = same content already uploaded)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Upload"}
+        "413":
+          description: File larger than MAX_UPLOAD_MB
+        "415":
+          description: Unsupported or invalid file
+  /v1/pipelines:
+    get:
+      summary: Pipelines
+      responses:
+        "200":
+          description: All pipelines by name
+          content:
+            application/json:
+              schema: {type: object}
+    post:
+      summary: Create a pipeline (version 1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, graph]
+              properties:
+                name: {type: string}
+                graph: {$ref: "#/components/schemas/Graph"}
+      responses:
+        "201":
+          description: Created pipeline
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pipeline"}
+        "409":
+          description: Name already used
+        "422":
+          description: Invalid graph; detail.errors lists every problem
+  /v1/pipelines/{pipeline_id}:
+    parameters:
+      - name: pipeline_id
+        in: path
+        required: true
+        schema: {type: integer}
+    get:
+      summary: A pipeline at its current (or a given) version
+      parameters:
+        - name: version
+          in: query
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Pipeline
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pipeline"}
+        "404":
+          description: Unknown pipeline or version
+    put:
+      summary: Save a new version (versions are immutable; an unchanged graph creates none)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [graph]
+              properties:
+                graph: {$ref: "#/components/schemas/Graph"}
+      responses:
+        "200":
+          description: Pipeline at its new current version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pipeline"}
+        "404":
+          description: Unknown pipeline
+        "422":
+          description: Invalid graph
+  /v1/pipelines/{pipeline_id}/runs:
+    post:
+      summary: Queue a run of the current version on an uploaded file
+      description: The same file through the same version is not run twice (reused=true) unless force=true.
+      parameters:
+        - name: pipeline_id
+          in: path
+          required: true
+          schema: {type: integer}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: {type: string}
+                force: {type: boolean, default: false}
+      responses:
+        "202":
+          description: Queued (or reused) run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Run"}
+        "404":
+          description: Unknown pipeline or file
+  /v1/runs:
+    get:
+      summary: Runs, newest first (paginate with before=<last id>)
+      parameters:
+        - {name: pipeline_id, in: query, schema: {type: integer}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, maximum: 200}}
+        - {name: before, in: query, schema: {type: integer}}
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema: {type: object}
+  /v1/runs/{run_id}:
+    get:
+      summary: A run with per-node status and output preview, and staging row counts
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Run"}
+        "404":
+          description: Unknown run
   /files/{file_id}:
     get:
       summary: Download a generated file (xlsx, docx, png)
@@ -232,6 +405,66 @@ components:
           type: object
           description: Rows per table (assets, failure_modes, incidents)
           additionalProperties: {type: integer}
+    Upload:
+      type: object
+      properties:
+        id: {type: string, description: SHA-256 of the content}
+        filename: {type: string}
+        kind: {type: string, enum: [csv, xlsx, docx, pdf, text, png, jpeg]}
+        media_type: {type: string}
+        size: {type: integer}
+        created_at: {type: string}
+        existing: {type: boolean}
+    Graph:
+      type: object
+      description: |
+        Nodes and edges. Exactly one file_source node; every other node has exactly one input; no cycles.
+        Node configs are validated against GET /v1/node-types config_schema. UI-only fields (e.g. position) are kept.
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: {type: string}
+              type: {type: string}
+              config: {type: object}
+        edges:
+          type: array
+          items:
+            type: object
+            properties:
+              from: {type: string}
+              to: {type: string}
+    Pipeline:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        version: {type: integer}
+        current_version: {type: integer}
+        graph: {$ref: "#/components/schemas/Graph"}
+    Run:
+      type: object
+      properties:
+        id: {type: integer}
+        pipeline_id: {type: integer}
+        version: {type: integer}
+        upload_id: {type: string}
+        status: {type: string, enum: [queued, running, succeeded, failed]}
+        attempts: {type: integer}
+        error: {type: [string, "null"]}
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              node_id: {type: string}
+              status: {type: string, enum: [pending, running, ok, error, skipped]}
+              preview: {type: [object, "null"]}
+              error: {type: [string, "null"]}
+        staging: {type: object, additionalProperties: {type: integer}, description: Staging rows per review status}
     Error:
       type: object
       properties:

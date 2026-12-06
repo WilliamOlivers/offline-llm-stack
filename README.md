@@ -82,6 +82,27 @@ switched on (the `visible_*` views), so you choose what the model sees on the **
 - The schema is managed by numbered migrations in `back/migrations/`, applied automatically at start-up
   (or `make migrate`). Never edit an applied file: add the next number.
 
+## Ingestion pipelines
+
+A pipeline is a small graph of nodes that turns an uploaded file into rows **awaiting human review**
+(nothing reaches the model's data without validation):
+
+| Node | Input → output | Does |
+|---|---|---|
+| `file_source` | file → rows / text / image | Reads CSV, Excel, Word, PDF (text), TXT/MD, PNG/JPEG |
+| `map_columns` | rows → rows | Renames file columns to the target table's columns |
+| `llm_extract` | text → rows | The extraction model fills the target table's schema (structured output) |
+| `vlm_extract` | image → rows | Same with a vision model (fiches, photos, scans) |
+| `to_staging` | rows → staging | Validates and normalises each row (French dates, "3,5 h"), records its provenance |
+
+- `make worker` processes queued runs (next to `make run-ollama`). In Docker, the `worker` service scales with
+  `--scale worker=N`. A crashed worker's run is picked up again after 10 minutes; model outages are retried 3 times.
+- Files are stored once by content hash; the same file through the same pipeline version is not processed twice.
+- Pipeline versions are immutable, so every staged row can be traced to its file, pipeline version, model and prompt.
+- Settings: `EXTRACT_MODEL`, `VISION_MODEL`, `EXTRACT_EXTRA_BODY`, `MAX_UPLOAD_MB` (see `.env.example`).
+- API: `/v1/node-types`, `/v1/uploads`, `/v1/pipelines`, `/v1/runs` (see `contract/openapi.yaml`). Review and
+  publishing (staging → dataset) come next.
+
 ## Offline delivery
 
 `make bundle` (connected machine; `BUNDLE_PROFILES=mock,ollama` to ship Ollama instead of vLLM) builds `dist/`: Python wheels,

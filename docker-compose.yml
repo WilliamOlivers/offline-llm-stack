@@ -31,6 +31,7 @@ services:
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-5}
       FRONT_DIR: /app/front
       FILES_DIR: /data/files
+      UPLOADS_DIR: /data/uploads
       AUDIT_LOG: /data/audit.jsonl
     volumes:
       - appdata:/data
@@ -42,6 +43,33 @@ services:
       - "host.docker.internal:host-gateway"  # reach a model server on the host (Linux; built in on Docker Desktop)
     networks: [internal, edge]
     restart: unless-stopped
+
+  # Pipeline worker: same image, no published port. Scale with: docker compose up -d --scale worker=3
+  worker:
+    build:
+      context: .
+      dockerfile: back/Dockerfile
+      args:
+        OFFLINE: ${OFFLINE:-0}
+    command: ["python", "-m", "back.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://mock-llm:8001}
+      LLM_MODEL: ${LLM_MODEL:-local-model}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-300}
+      EXTRACT_MODEL: ${EXTRACT_MODEL:-}
+      VISION_MODEL: ${VISION_MODEL:-}
+      EXTRACT_EXTRA_BODY: ${EXTRACT_EXTRA_BODY:-}
+      UPLOADS_DIR: /data/uploads
+      AUDIT_LOG: /data/audit.jsonl
+    volumes:
+      - appdata:/data
+    depends_on: [db]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [internal]
+    restart: unless-stopped
+    stop_grace_period: 5m  # SIGTERM lets the current run finish
 
   mock-llm:
     profiles: [mock]

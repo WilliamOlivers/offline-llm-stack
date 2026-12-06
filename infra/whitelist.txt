@@ -11,4 +11,5 @@ openpyxl
 python-docx
 matplotlib
 pyyaml
+pypdf
 pytest

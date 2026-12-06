@@ -65,6 +65,8 @@ pydantic-core==2.50.4
     # via pydantic
 pyparsing==3.3.3
     # via matplotlib
+pypdf==7.2.0
+    # via -r requirements.in
 python-dateutil==4.0.0
     # via matplotlib
 python-docx==1.2.0

@@ -25,6 +25,7 @@ def make_client(tmp_path, synth_dir, monkeypatch):
         monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
         monkeypatch.setenv("FILES_DIR", str(tmp_path / "files"))
         monkeypatch.setenv("AUDIT_LOG", str(tmp_path / "audit.jsonl"))
+        monkeypatch.setenv("UPLOADS_DIR", str(tmp_path / "uploads"))
         settings = Settings()
         engine = make_engine(settings.database_url)
         init_db(engine)

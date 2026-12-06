@@ -1,7 +1,7 @@
 PY = .venv/bin/python
 PIP = .venv/bin/pip
 
-.PHONY: setup lock synth migrate load run-mock run run-ollama test eval check-whitelist bundle install-offline load-docker
+.PHONY: setup lock synth migrate load run-mock run run-ollama worker test eval check-whitelist bundle install-offline load-docker
 
 # Rebuilds .venv from scratch (--clear), so a broken or stale venv is repaired too.
 # Interpreter: make setup PYTHON=/path/to/python3.12 (3.12+, like the Docker image; run it outside any active venv).
@@ -44,6 +44,13 @@ run-ollama:
 	$(if $(PRESET),set -a; . presets/$(PRESET).env; set +a;) \
 	DATABASE_URL=sqlite:///data/app.db LLM_BASE_URL=http://127.0.0.1:11434 LLM_MODEL="$${LLM_MODEL:-$(OLLAMA_MODEL)}" LLM_TIMEOUT="$${LLM_TIMEOUT:-300}" FRONT_DIR=front \
 	$(PY) -m uvicorn back.main:create_app --factory --port 8080
+
+# Pipeline worker (processes queued ingestion runs). Start it next to run / run-ollama; more workers = more throughput.
+# Extraction runs with thinking off by default (EXTRACT_EXTRA_BODY), which is much faster on Ollama.
+EXTRACT_EXTRA_BODY ?= {"reasoning_effort":"none"}
+worker:
+	DATABASE_URL=sqlite:///data/app.db LLM_BASE_URL=http://127.0.0.1:11434 LLM_MODEL=$(OLLAMA_MODEL) LLM_TIMEOUT=300 \
+	EXTRACT_EXTRA_BODY='$(EXTRACT_EXTRA_BODY)' $(PY) -m back.worker
 
 test:
 	$(PY) -m pytest

@@ -104,11 +104,13 @@ class LLMClient:
         transport: httpx.AsyncBaseTransport | None = None,
         temperature: float = 0.2,
         extra_body: dict[str, Any] | None = None,
+        sync_transport: httpx.BaseTransport | None = None,
     ):
         self.base_url = normalize_base_url(base_url)
         self.model = model
         self.timeout = timeout
         self.transport = transport
+        self.sync_transport = sync_transport
         self.temperature = temperature
         self.extra_body = extra_body or {}
         self._resolved: str | None = None if model in ("", "auto") else model
@@ -132,6 +134,37 @@ class LLMClient:
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"cannot auto-detect model at {self.base_url}/v1/models: {type(exc).__name__}: {exc}") from exc
         return self._resolved
+
+    def extract_json(self, messages: list[dict[str, Any]], schema: dict[str, Any]) -> Any:
+        """Synchronous call constrained to a JSON schema (structured output); returns the parsed JSON.
+
+        Used by pipeline workers. Invalid JSON raises LLMError (transient: a retry may succeed).
+        """
+        try:
+            with httpx.Client(base_url=self.base_url, timeout=self.timeout, transport=self.sync_transport) as client:
+                if self._resolved is None:
+                    listed = client.get("/v1/models")
+                    listed.raise_for_status()
+                    self._resolved = listed.json()["data"][0]["id"]
+                payload = {
+                    **self.extra_body,
+                    "model": self._resolved,
+                    "messages": messages,
+                    "temperature": self.temperature,
+                    "stream": False,
+                    "response_format": {"type": "json_schema", "json_schema": {"name": "extraction", "schema": schema}},
+                }
+                response = client.post("/v1/chat/completions", json=payload)
+            if response.status_code >= 400:
+                raise LLMError(f"HTTP {response.status_code} from model server: {response.text[:500]}")
+            content = normalize_message(response.json()["choices"][0]["message"], set())["content"] or ""
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise LLMError(f"{type(exc).__name__}: {exc}") from exc
+        fence = CODE_FENCE.match(content.strip())
+        try:
+            return json.loads(fence.group(1) if fence else content)
+        except ValueError as exc:
+            raise LLMError(f"invalid JSON from model: {content[:200]!r}") from exc
 
     async def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {

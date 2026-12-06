@@ -17,7 +17,10 @@ from pydantic import BaseModel, Field
 
 from . import audit, orchestrator, tools
 from . import datasets as datasets_mod
+from . import pipelines as pipelines_mod
 from . import presets as presets_mod
+from .nodes import node_types
+from .uploads import UploadError, UploadStore
 from .config import Settings
 from .db import make_engine
 from .files import FileStore
@@ -39,6 +42,20 @@ class ChatRequest(BaseModel):
 
 class DatasetPatch(BaseModel):
     enabled: bool
+
+
+class PipelineIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    graph: dict[str, Any]
+
+
+class PipelineUpdate(BaseModel):
+    graph: dict[str, Any]
+
+
+class RunIn(BaseModel):
+    upload_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    force: bool = False
 
 
 class Source(BaseModel):
@@ -84,6 +101,7 @@ def create_app(settings: Settings | None = None, llm_transport: httpx.AsyncBaseT
     engine = make_engine(settings.database_url)
     migrate(engine)  # idempotent; serialised by an advisory lock on PostgreSQL
     files = FileStore(settings.files_dir)
+    uploads = UploadStore(engine, settings.uploads_dir)
     ctx = tools.ToolContext(engine=engine, files=files)
     llm = LLMClient(
         settings.llm_base_url,
@@ -200,6 +218,89 @@ def create_app(settings: Settings | None = None, llm_transport: httpx.AsyncBaseT
             raise HTTPException(status_code=404, detail="dataset not found")
         audit.log(settings.audit_log, event="dataset_deleted", dataset_id=dataset_id, rows=removed)
         return {"id": dataset_id, "deleted": True, "rows": removed}
+
+    # ---------- Ingestion pipelines (runs are executed by back.worker) ----------
+
+    def graph_error(exc: pipelines_mod.GraphError) -> HTTPException:
+        return HTTPException(status_code=422, detail={"message": "pipeline invalide", "errors": exc.errors})
+
+    @app.get("/v1/node-types")
+    async def list_node_types() -> dict[str, Any]:
+        return {"object": "list", "data": node_types()}
+
+    @app.post("/v1/uploads")
+    async def upload(request: Request, filename: str) -> dict[str, Any]:
+        """Raw file body (no multipart dependency); the name is a query parameter."""
+        limit = settings.max_upload_mb * 1024 * 1024
+        if int(request.headers.get("content-length") or 0) > limit:
+            raise HTTPException(status_code=413, detail=f"fichier trop volumineux (max {settings.max_upload_mb} Mo)")
+        chunks, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(status_code=413, detail=f"fichier trop volumineux (max {settings.max_upload_mb} Mo)")
+            chunks.append(chunk)
+        try:
+            saved = await anyio.to_thread.run_sync(uploads.save, b"".join(chunks), filename)
+        except UploadError as exc:
+            raise HTTPException(status_code=415, detail=str(exc))
+        if not saved["existing"]:
+            audit.log(settings.audit_log, event="upload", upload_id=saved["id"], filename=saved["filename"], size=saved["size"])
+        return saved
+
+    @app.get("/v1/pipelines")
+    async def list_pipelines() -> dict[str, Any]:
+        return {"object": "list", "data": await anyio.to_thread.run_sync(pipelines_mod.list_pipelines, engine)}
+
+    @app.post("/v1/pipelines", status_code=201)
+    async def create_pipeline(body: PipelineIn) -> dict[str, Any]:
+        try:
+            created = await anyio.to_thread.run_sync(pipelines_mod.create, engine, body.name, body.graph)
+        except pipelines_mod.GraphError as exc:
+            raise graph_error(exc)
+        except pipelines_mod.Conflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        audit.log(settings.audit_log, event="pipeline_created", pipeline_id=created["id"], version=created["version"])
+        return created
+
+    @app.get("/v1/pipelines/{pipeline_id}")
+    async def get_pipeline(pipeline_id: int, version: int | None = None) -> dict[str, Any]:
+        found = await anyio.to_thread.run_sync(pipelines_mod.get, engine, pipeline_id, version)
+        if found is None:
+            raise HTTPException(status_code=404, detail="pipeline not found")
+        return found
+
+    @app.put("/v1/pipelines/{pipeline_id}")
+    async def update_pipeline(pipeline_id: int, body: PipelineUpdate) -> dict[str, Any]:
+        try:
+            saved = await anyio.to_thread.run_sync(pipelines_mod.save_version, engine, pipeline_id, body.graph)
+        except pipelines_mod.GraphError as exc:
+            raise graph_error(exc)
+        if saved is None:
+            raise HTTPException(status_code=404, detail="pipeline not found")
+        audit.log(settings.audit_log, event="pipeline_saved", pipeline_id=pipeline_id, version=saved["version"])
+        return saved
+
+    @app.post("/v1/pipelines/{pipeline_id}/runs", status_code=202)
+    async def start_run(pipeline_id: int, body: RunIn) -> dict[str, Any]:
+        try:
+            run, reused = await anyio.to_thread.run_sync(pipelines_mod.enqueue, engine, pipeline_id, body.upload_id, body.force)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        if not reused:
+            audit.log(settings.audit_log, event="run_queued", run_id=run["id"], pipeline_id=pipeline_id, upload_id=body.upload_id)
+        return {**run, "reused": reused}
+
+    @app.get("/v1/runs")
+    async def list_runs(pipeline_id: int | None = None, limit: int = 50, before: int | None = None) -> dict[str, Any]:
+        return {"object": "list", "data": await anyio.to_thread.run_sync(pipelines_mod.list_runs, engine, pipeline_id, limit, before)}
+
+    @app.get("/v1/runs/{run_id}")
+    async def get_run(run_id: int) -> dict[str, Any]:
+        found = await anyio.to_thread.run_sync(pipelines_mod.get_run, engine, run_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return found
 
     @app.get("/files/{file_id}")
     async def download(file_id: str):

@@ -73,6 +73,8 @@ pygments==2.21.0
     # via pytest
 pyparsing==3.3.3
     # via matplotlib
+pypdf==7.2.0
+    # via -r requirements.in
 pytest==9.2.0
     # via -r requirements-dev.in
 python-dateutil==4.0.0
