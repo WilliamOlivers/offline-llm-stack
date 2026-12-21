@@ -1,0 +1,8 @@
+# Test override: the fake model replaces llama.cpp, so the installation can be tested without a GPU.
+services:
+  llm:
+    command: !override ["uvicorn", "mock_llm.server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+    volumes: !reset []
+    deploy: !reset null
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

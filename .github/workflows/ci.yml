@@ -17,3 +17,15 @@ jobs:
       - name: Dependency vulnerability scan
         run: pip install pip-audit && pip-audit -r requirements.lock
         continue-on-error: true
+
+  # Builds the USB bundle with the fake model, then installs it with no network, as on the offline PC.
+  offline-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make usb-mock
+      - name: Forget the built image, so it has to come from the bundle
+        run: docker image rm -f $(docker images -q offline-llm/app)
+      - name: Install without network
+        run: sudo unshare --net bash dist/offline-llm-usb/install.sh --demo

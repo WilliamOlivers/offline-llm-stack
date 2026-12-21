@@ -1,0 +1,98 @@
+# Production stack for one offline PC: the app and the model server. Nothing is built or pulled here.
+# Values come from the .env file written by bundle.sh.
+name: offline-llm
+
+x-hardening: &hardening
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  app:
+    <<: *hardening
+    image: ${APP_IMAGE:?}
+    environment:
+      DATABASE_URL: sqlite:////data/app.db
+      FILES_DIR: /data/files
+      UPLOADS_DIR: /data/uploads
+      AUDIT_LOG: /data/audit.jsonl
+      FRONT_DIR: /app/front
+      PRESETS_DIR: /presets
+      LLM_BASE_URL: http://llm:8080
+      LLM_MODEL: local-model
+      LLM_TIMEOUT: "300"
+      LLM_EXTRA_BODY: '{"chat_template_kwargs":{"enable_thinking":false}}'
+      MPLCONFIGDIR: /tmp/matplotlib
+    volumes:
+      - appdata:/data
+      - ./presets:/presets:ro
+    ports:
+      - "127.0.0.1:8080:8080"  # this PC only: there is no login, so never publish it on the network
+    networks: [internal, local]
+    depends_on:
+      llm: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  llm:
+    <<: *hardening
+    image: ${LLM_IMAGE:?}
+    user: "65534:65534"
+    command:
+      # llama-server does not accept the --option=value form
+      - --model
+      - /models/${MODEL_FILE:?}
+      - --alias
+      - local-model
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --n-gpu-layers
+      - all
+      - --ctx-size
+      - "${CTX_SIZE:-32768}"
+      - --parallel
+      - "1"
+      - --jinja
+      - --offline
+      - --no-webui
+      - --no-slots
+    volumes:
+      - ./models:/models:ro
+    networks: [internal]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10m  # loading the model from a slow disk
+
+networks:
+  internal:
+    internal: true  # no route out
+  local:
+    # Needed to publish the port on this PC. Without masquerading, containers cannot reach other networks.
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  appdata: {}

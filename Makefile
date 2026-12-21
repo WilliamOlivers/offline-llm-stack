@@ -1,7 +1,7 @@
 PY = .venv/bin/python
 PIP = .venv/bin/pip
 
-.PHONY: setup lock synth migrate load run-mock run run-ollama worker test eval check-whitelist bundle install-offline load-docker
+.PHONY: setup lock synth migrate load run-mock run run-ollama worker test eval check-whitelist usb usb-mock load-docker
 
 # Rebuilds .venv from scratch (--clear), so a broken or stale venv is repaired too.
 # Interpreter: make setup PYTHON=/path/to/python3.12 (3.12+, like the Docker image; run it outside any active venv).
@@ -16,8 +16,8 @@ setup:
 
 # Needs uv (pip install uv). Targets Python 3.12 / Linux, like the Docker image.
 lock:
-	uv pip compile requirements.in -o requirements.lock --python-version 3.12 --python-platform x86_64-manylinux_2_28
-	uv pip compile requirements-dev.in -o requirements-dev.lock --python-version 3.12 --python-platform x86_64-manylinux_2_28
+	uv pip compile --generate-hashes requirements.in -o requirements.lock --python-version 3.12 --python-platform x86_64-manylinux_2_28
+	uv pip compile --generate-hashes requirements-dev.in -o requirements-dev.lock --python-version 3.12 --python-platform x86_64-manylinux_2_28
 
 synth:
 	$(PY) -m synth.generate --out data/synth
@@ -61,11 +61,13 @@ eval:
 check-whitelist:
 	$(PY) scripts/check_whitelist.py
 
-bundle:
-	bash scripts/bundle.sh
+# Offline delivery: builds dist/offline-llm-usb, to copy onto the USB disk (see deploy/README.md).
+usb:
+	bash deploy/bundle.sh
 
-install-offline:
-	bash scripts/install_offline.sh
+# Same, with the fake model: small, no GPU needed. Used to test the installation itself.
+usb-mock:
+	MOCK=1 bash deploy/bundle.sh
 
 load-docker:
-	docker compose run --rm -e PYTHONPATH=/app back sh -c "python -m synth.generate --out /tmp/synth && python -m ingestion.load --data /tmp/synth --db \"$$DATABASE_URL\""
+	docker compose run --rm -e PYTHONPATH=/app back sh -c 'python -m synth.generate --out /tmp/synth && python -m ingestion.load --data /tmp/synth --db "$$DATABASE_URL"'

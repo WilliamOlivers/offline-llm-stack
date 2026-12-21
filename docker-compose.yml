@@ -1,8 +1,11 @@
+# Development stack. The offline PC uses deploy/compose.yml.
 # Profiles: "mock" = fake model (no GPU), "gpu" = vLLM, "ollama" = Ollama in a container.
 # Pick with COMPOSE_PROFILES in .env. For a model server already running on the host (Ollama app,
 # llama.cpp, LM Studio), use no model profile and point LLM_BASE_URL at http://host.docker.internal:PORT.
 # Networks: "internal" has no outbound access (database and model server live there);
 # only the back end also joins "edge" and publishes a port, bound to localhost.
+name: offline-llm-stack  # fixed: image and volume names must not depend on the folder name
+
 services:
   db:
     image: postgres:${POSTGRES_TAG:-16}
@@ -12,6 +15,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-app}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     networks: [internal]
     restart: unless-stopped
 
@@ -19,8 +27,6 @@ services:
     build:
       context: .
       dockerfile: back/Dockerfile
-      args:
-        OFFLINE: ${OFFLINE:-0}
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://mock-llm:8001}
@@ -29,6 +35,7 @@ services:
       LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
       LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.2}
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-5}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
       FRONT_DIR: /app/front
       FILES_DIR: /data/files
       UPLOADS_DIR: /data/uploads
@@ -38,7 +45,8 @@ services:
       - ./data:/app/data:ro
     ports:
       - "127.0.0.1:8080:8080"
-    depends_on: [db]
+    depends_on:
+      db: {condition: service_healthy}
     extra_hosts:
       - "host.docker.internal:host-gateway"  # reach a model server on the host (Linux; built in on Docker Desktop)
     networks: [internal, edge]
@@ -49,8 +57,6 @@ services:
     build:
       context: .
       dockerfile: back/Dockerfile
-      args:
-        OFFLINE: ${OFFLINE:-0}
     command: ["python", "-m", "back.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app}
@@ -64,7 +70,8 @@ services:
       AUDIT_LOG: /data/audit.jsonl
     volumes:
       - appdata:/data
-    depends_on: [db]
+    depends_on:
+      db: {condition: service_healthy}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [internal]
@@ -76,8 +83,6 @@ services:
     build:
       context: .
       dockerfile: back/Dockerfile
-      args:
-        OFFLINE: ${OFFLINE:-0}
     command: ["uvicorn", "mock_llm.server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
     networks: [internal]
 
@@ -110,7 +115,7 @@ services:
     restart: unless-stopped
 
   # Models are pulled on a connected machine (ollama pull ...) and copied into ./models/ollama
-  # (the content of ~/.ollama). No GPU block: on Linux + NVIDIA add the same "deploy" section as vllm.
+  # (the content of ~/.ollama). Needs an NVIDIA GPU: without one, remove the "deploy" section.
   # On macOS run Ollama natively instead (Docker has no access to the Apple GPU).
   ollama:
     profiles: [ollama]
@@ -121,6 +126,13 @@ services:
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
     volumes:
       - ./models/ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     networks: [internal]
     restart: unless-stopped
 

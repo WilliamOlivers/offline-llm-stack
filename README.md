@@ -11,6 +11,21 @@ front (static page)  -->  back (FastAPI, tool loop)  -->  local model server (Ol
 
 The model decides which tool to call; the figures, dates and statuses always come from the database, never from the model.
 
+## Offline PC (USB delivery)
+
+For one Ubuntu LTS PC with an NVIDIA GPU and no internet. The default model is sized for a 32 GB card.
+
+```
+make usb                          # connected machine: builds dist/offline-llm-usb, to copy onto a USB disk
+sudo bash install.sh --demo       # offline PC, from the USB disk: checks, installs, starts, verifies
+```
+
+Full steps, driver, everyday commands and security limits: [deploy/README.md](deploy/README.md).
+`make usb-mock` builds a small bundle with the fake model, to test the installation without a GPU.
+`make check-whitelist` compares dependencies with `infra/whitelist.txt` (replace it with the real approved list).
+
+The rest of this page is about development.
+
 ## Quick start with Ollama
 
 ```
@@ -60,7 +75,7 @@ qwen3:4b on a laptop takes about 30 s to 2.5 min per question.
 `make run-mock` (terminal 1) starts a deterministic fake model server on :8001, then `make run` (terminal 2).
 `make test` runs the tests against the same fake model, with no GPU and no download.
 
-## Docker
+## Docker (development)
 
 `cp .env.example .env`, set the values, then `docker compose up -d --build`. Pick the model server with `COMPOSE_PROFILES`:
 
@@ -103,13 +118,6 @@ A pipeline is a small graph of nodes that turns an uploaded file into rows **awa
 - API: `/v1/node-types`, `/v1/uploads`, `/v1/pipelines`, `/v1/runs` (see `contract/openapi.yaml`). Review and
   publishing (staging → dataset) come next.
 
-## Offline delivery
-
-`make bundle` (connected machine; `BUNDLE_PROFILES=mock,ollama` to ship Ollama instead of vLLM) builds `dist/`: Python wheels,
-Docker images, source, `SHA256SUMS`. Bring the model files separately, with their own checksums.
-`make install-offline` (target machine) verifies the checksums, loads the images and starts the stack.
-`make check-whitelist` compares dependencies with `infra/whitelist.txt` (replace it with the real approved list).
-
 ## Layout
 
 | Folder | Role |
@@ -120,4 +128,5 @@ Docker images, source, `SHA256SUMS`. Bring the model files separately, with thei
 | `mock_llm/` | Deterministic fake model server for development and tests |
 | `ingestion/`, `synth/` | Parsers, database loading, synthetic data generator |
 | `eval/` | Tool-call accuracy and latency measurement |
-| `infra/`, `scripts/` | Approved list, bundle and install scripts |
+| `deploy/` | USB bundle, offline installation, production Compose file |
+| `infra/`, `scripts/` | Approved list and its check |
